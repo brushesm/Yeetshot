@@ -40,6 +40,7 @@
 #include "d3d_stall.h"
 #include "d3d_unwritten.h"
 #include "d3d_draw_indirect.h"
+#include "d3d_effects.h"
 #include "d3d_upscale.h"
 #include "d3d_world.h"
 #include "d3d_draw_depths.h"
@@ -6241,6 +6242,7 @@ bool upscale_stub(const State& s) {
         world_draw(out.t, out_view, scene, true);
         sharpen_upscale(out.t, out_view);
         picture_watch_scene(in.t, out.t);
+        effects_screen(out.t, out_view, true);
         framegen_scene(out.t);
         return true;
     }
@@ -6253,6 +6255,7 @@ bool upscale_stub(const State& s) {
             world_draw(out.t, out_view, scene, false);
             sharpen_upscale(out.t, out_view);
             picture_watch_scene(in.t, out.t);
+            effects_screen(out.t, out_view, false);
             if (framegen_still()) framegen_scene(out.t);
             if (mkwvk::upscale_route::wanted_fast() && mkwvk::upscale_route::wanted()) {
                 namespace ur = mkwvk::upscale_route;
@@ -6333,7 +6336,8 @@ bool upscale_stub(const State& s) {
         logf("d3d12: a compute pass that does not run here (program %llu, an upscale network) is %s: %ux%u to %ux%u",
              (unsigned long long)s.prog.serial, stub.name, in.t.d.width, in.t.d.height, w, h);
     }
-    if (gameplay) world_draw(out.t, out_view, scene, false), sharpen_upscale(out.t, out_view), picture_watch_scene(in.t, out.t);
+    if (gameplay)
+        world_draw(out.t, out_view, scene, false), sharpen_upscale(out.t, out_view), picture_watch_scene(in.t, out.t), effects_screen(out.t, out_view, false);
     return true;
 }
 }  // namespace
