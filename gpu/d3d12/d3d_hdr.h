@@ -21,8 +21,9 @@ bool hdr_present(IDXGISwapChain3* swap, bool uwp, bool proxy, uint32_t w, uint32
 /// (replay_mu) The swapchain's colours, HDR10's or the usual sRGB, its buffers being of that format. false: HDR10's are refused, and
 /// not asked for again until the row was Off
 bool hdr_colours(IDXGISwapChain3* swap, bool on);
-/// (replay_mu) The picture, with the mods' output effects over it, into an HDR10 buffer of the swapchain, at rest in PRESENT and left so. false: nothing is in it
-bool hdr_draw(const HdrPicture& p, ID3D12Resource* buffer);
+/// (replay_mu) The picture, with the mods' output effects over it, into an HDR10 buffer of the swapchain, at rest in PRESENT and left so. false: nothing is in it.
+/// effects_drew: called once those effects drew, with the picture they left (SDR, p.w x p.h, in PRESENT)
+bool hdr_draw(const HdrPicture& p, ID3D12Resource* buffer, const std::function<void(ID3D12Resource*)>& effects_drew);
 /// (any thread) The paper white in nits while the swapchain is HDR10, which the overlays' white is then; else 0
 float hdr_white();
 /// (any thread) Whether the HDR row has a display for it; the status's HDR part

@@ -329,14 +329,15 @@ bool shot_file(const std::string& to, const uint8_t* px, uint32_t w, uint32_t h,
 }
 
 // (replay_mu) the picture's region copied into a readback buffer for the shots waiting; their files are written once the GPU
-// is done (retire_add's after), on a thread of their own. buffer (RX_D3D12_SHOT_MENU): the swapchain's, in PRESENT, the
-// picture with the Insert menu's overlays drawn over it (r.w x r.h, its size), copied instead
+// is done (retire_add's after), on a thread of their own. buffer: the swapchain's or the picture under HDR10, in PRESENT, copied instead
+// (r.w x r.h, its size):
+// the picture the mods' output effects drew, or with the Insert menu's overlays drawn over it (RX_D3D12_SHOT_MENU)
 std::function<void()> shots_take(Target* src, const mkwvk::PresentSourceRect& r, int64_t number, ID3D12Resource* buffer) {
     std::vector<Shot> taking = shots.take(number, true);
     if (taking.empty()) return nullptr;
     // (the picture is written once the last of what follows lets go of this, a device lost on the way included)
     const std::shared_ptr<void> writing(nullptr, [](void*) { shots.written(); });
-    const DXGI_FORMAT format = buffer ? sw_format : src->format;
+    const DXGI_FORMAT format = buffer ? desc_of(buffer).Format : src->format;
     const uint32_t bpp = format_bytes(format);
     const UINT pitch = (r.w * bpp + 255u) & ~255u;
     auto rb = std::make_shared<Ref<ID3D12Resource>>();
@@ -589,6 +590,9 @@ void present(const nvn_tex* t, const int crop[4]) {
         bool between = false;   // (a made frame was presented before the game's)
         int64_t blocked = 0;    // (the time the frame's presents waited)
         ID3D12Resource* drawn_over = nullptr;   // (RX_D3D12_SHOT_MENU: the buffer the picture and the overlays went to)
+        static const bool shot_menu = env_on("RX_D3D12_SHOT_MENU");
+        std::function<void()> after;   // (the shots' files, once the GPU is done)
+        bool effects_drew = false;
         if (swap && !dev.lost) {
             // (the HDR row: the picture drawn into an HDR10 swapchain, d3d_hdr.cpp; else copied into one of its own format. Without a
             // picture the swapchain stays as it is)
@@ -607,14 +611,22 @@ void present(const nvn_tex* t, const int crop[4]) {
             const UINT i = swap->GetCurrentBackBufferIndex();
             ID3D12GraphicsCommandList* c = cmd();
             const auto picture_state = [src](D3D12_RESOURCE_STATES s) { target_state(src, s); };
-            // (the mods' output effects draw the picture into the buffer, d3d_effects.h; in HDR10 under its pass, in hdr_draw)
+            // (the mods' output effects drew the picture: d3d_effects.h. The shots take it from there, before the overlays go over it
+            // and, in HDR10, before its pass: the picture as it is shown in SDR, as on Vulkan)
+            const auto drew_effects = [&](ID3D12Resource* in) {
+                effects_drew = true;
+                if (!shot_menu) after = shots_take(src, r, number, in);
+            };
+            // (the mods' output effects draw the picture into the buffer; in HDR10 under its pass, in hdr_draw)
             bool drawn = false;
-            if (shown && c && buffers[i] && sw_hdr)
-                drawn = hdr_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r), picture_state}, buffers[i].get()),
+            if (shown && c && buffers[i] && sw_hdr) {
+                drawn = hdr_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r), picture_state}, buffers[i].get(), drew_effects);
                 c = cmd();   // (its views may have sent the list on)
-            else if (shown && c && buffers[i] && effects_on())
+            } else if (shown && c && buffers[i] && effects_on()) {
                 drawn = effects_draw({src->res.get(), family, r.x, r.y, r.w, r.h, whole_shown(src, r), picture_state}, buffers[i].get(), buffer_views[i],
                                      sw_format);
+                if (drawn) drew_effects(buffers[i].get());
+            }
             if (c && buffers[i] && !drawn) {
                 if (shown && !sw_hdr) {
                     target_state(src, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -639,12 +651,11 @@ void present(const nvn_tex* t, const int crop[4]) {
             menu_frame(c && buffers[i] ? buffers[i].get() : nullptr, buffer_views[i], sw_format, sw_w, sw_h, shown ? r.w : 0,
                        shown ? r.h : 0, between);
             work_add(kWorkMenu, work_clock() - menu_at);
-            static const bool shot_menu = env_on("RX_D3D12_SHOT_MENU");
             if (shot_menu && shown && c) drawn_over = buffers[i].get();
         }
-        // (the shots take the game's picture alone, copied from the game's texture; RX_D3D12_SHOT_MENU=1 (a test of the menu):
-        // the buffer the menu drew over. A texture with no picture: not written, shots_unwritten)
-        std::function<void()> after = picture ? shots_take(src, r, number, drawn_over) : shots_unwritten(t, src, number);
+        // (with no output effect the shots take the game's picture, copied from the game's texture; RX_D3D12_SHOT_MENU=1 (a test of
+        // the menu): the buffer the menu drew over. A texture with no picture: not written, shots_unwritten)
+        if (!effects_drew || drawn_over) after = picture ? shots_take(src, r, number, drawn_over) : shots_unwritten(t, src, number);
         if (number - 1 == draw_log_frame()) {   // (RX_D3D12_DUMP_TARGETS: the logged frame's targets, as it left them)
             if (std::function<void()> dumped = targets_dump(number - 1))
                 after = [shots = std::move(after), dumped = std::move(dumped)] {

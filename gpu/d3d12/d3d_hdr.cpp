@@ -156,13 +156,15 @@ bool hdr_colours(IDXGISwapChain3* swap, bool on) {
     return true;
 }
 
-bool hdr_draw(const HdrPicture& game, ID3D12Resource* buffer) {
+bool hdr_draw(const HdrPicture& game, ID3D12Resource* buffer, const std::function<void(ID3D12Resource*)>& effects_drew) {
     const LsSettings* const s = settings_now();
     HdrPicture p = game;
     if (under.im.res && under.im.width == p.w && under.im.height == p.h && under.im.format == p.format && effects_on()) {
         under_to(D3D12_RESOURCE_STATE_PRESENT);
-        if (effects_draw({p.res, p.format, p.x, p.y, p.w, p.h, p.whole, p.state}, under.im.res.get(), under.view, p.format))
+        if (effects_draw({p.res, p.format, p.x, p.y, p.w, p.h, p.whole, p.state}, under.im.res.get(), under.view, p.format)) {
+            effects_drew(under.im.res.get());
             p = {under.im.res.get(), p.format, 0, 0, p.w, p.h, true, under_to};
+        }
     }
     if (!s || !image.res || !buffer) return false;
     const D3D12_RESOURCE_DESC rd = desc_of(p.res);
