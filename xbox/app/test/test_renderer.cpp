@@ -2839,6 +2839,29 @@ int main(int argc, char** argv) {
             if (near_(before_pixel[0], filtered, 2) && near_(last_pixel[0], filtered, 2) && !near_(filtered, scene, 20))
                 printf("output effects in HDR10: over a made frame %08x, over the game's %08x\n", before_pixel[0], last_pixel[0]);
             else printf("FAILED: output effects in HDR10: over a made frame %08x, over the game's %08x, not %08x (without them %08x)\n", before_pixel[0], last_pixel[0], filtered, scene), failures++;
+            // a screenshot then is the picture under that pass: SDR, with the effects in it
+            {
+                static std::atomic<int> shot_written;
+                shot_written = 0;
+                char folder[MAX_PATH]{};
+                GetTempPathA(MAX_PATH, folder);
+                const std::string file = std::string(folder) + "longshot_test_hdr_shot_" + std::to_string(GetCurrentProcessId()) + ".png";
+                CHECK(s.r->shot_full(file.c_str(), [](void*, int64_t, int ok) { shot_written = ok ? 1 : -1; }, nullptr) == 1);
+                for (int go = 0; go < 400 && !shot_written; go++) {
+                    s.r->nvn_submit_q(&hud_handle, 1, 1);
+                    s.r->nvn_present(&shown, crop);
+                    NEED(s.r->nvn_wait(s.r->nvn_fence(), 30'000'000'000ull));
+                    Sleep(go ? 5 : 0);
+                }
+                std::vector<uint8_t> b(3 << 20);
+                if (FILE* const f = fopen(file.c_str(), "rb")) b.resize(fread(b.data(), 1, b.size(), f)), fclose(f), DeleteFileA(file.c_str());
+                else b.clear();
+                const uint32_t at = png_pixel(b, 640, 360);
+                bool right = shot_written == 1;
+                for (int c = 0; c < 24; c += 8) right &= abs(int(at >> c & 255) - int(corrected >> c & 255)) <= 2;
+                printf("%soutput effects in HDR10: a screenshot %06x, the effects' SDR picture %06x\n", right ? "" : "FAILED: ", at, corrected & 0xFFFFFF);
+                failures += !right;
+            }
             list_effects({});
             CHECK(s.r->settings_apply(&rows[3], &rows[3]) == 1);
         }
