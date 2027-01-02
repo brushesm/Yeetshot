@@ -2,6 +2,7 @@
 // among them), drawn over the finished picture at present, and screen effects (gfx.effect), drawn over the 3D scene before the gameplay
 // upscale or over the upscale's picture before the HUD: d3d_effects.cpp.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 
@@ -29,9 +30,12 @@ struct EffectsPicture {
 /// w x h, `format`, in PRESENT before and after). false: none drawn, `to` left alone (the caller copies the picture itself)
 bool effects_draw(const EffectsPicture& p, ID3D12Resource* to, D3D12_CPU_DESCRIPTOR_HANDLE view, DXGI_FORMAT format);
 
+/// Whether one of them that runs samples the scene's depth: the scene's draws are noted then (temporal_note_scene)
+extern std::atomic<bool> effects_depth_on;
+struct WorldScene;
 /// (replay_mu) beforeUpscale's screen effects, drawn into the gameplay upscale's input in through view: whichever upscaler reads it next
-/// finds them in it. Nothing with none on, and once over a picture, however often it is upscaled
-void effects_scene(const nvn_tex& in, const nvn_view* view);
+/// finds them in it. scene: the frame's, for those that sample its depth. Nothing with none on, and once over a picture, however often it is upscaled
+void effects_scene(const nvn_tex& in, const nvn_view* view, const WorldScene& scene);
 /// (replay_mu) The screen effects over the gameplay upscale's picture, out through view: afterUpscale's, then beforeHud's. Nothing with
 /// none on. kept: the game's pass may come again in a frame and leave the picture as it was (d3d_temporal.cpp's): they are on it already
 void effects_screen(const nvn_tex& out, const nvn_view* view, bool kept);

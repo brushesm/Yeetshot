@@ -10,8 +10,9 @@
 // after the Sharpness row: the picture is copied, each effect draws into the other of two images in the picture's own format, and the
 // last one goes back through the Vulkan back end's pass that keeps it finite (fx_store.comp). Those at beforeUpscale are drawn the
 // same way into the upscale's input, before any upscaler reads it: it is the square root of the colour, squared on the way in
-// (fx_load.comp) and rooted again on the way back. Those that sample the scene's depth, and those after a program's draws, are not
-// drawn here yet: each is told to its mod as not supported, with why.
+// (fx_load.comp) and rooted again on the way back. One that asked for the scene's depth has the scene's own target at binding 1, and its
+// depthModel filled (gpu/vk/fx_depth.h); in a frame with no scene it is not drawn. Those after a program's draws are not drawn here yet:
+// each is told to its mod as not supported, with why.
 #include "d3d_effects.h"
 
 #include <algorithm>
@@ -32,6 +33,7 @@
 #include "d3d_retry.h"
 #include "d3d_settings.h"
 #include "d3d_shader.h"
+#include "d3d_temporal.h"
 
 #include "../vk/fx_spirv.h"
 #include "../vk/shaders/fx_copy_frag_spv.h"   // (an effect's before/after line: the picture as it was given, left of it)
@@ -81,6 +83,7 @@ struct Effect {
     float split = -1.0f;
     bool failed = false;      // (stopped for the session)
     bool unsupported = false; // (not drawn as things are now)
+    fx_depth::Ask depth;      // (at beforeUpscale: whether it samples the scene's depth, and where its depthModel goes)
     std::string why;
     int slot = -1;            // (its timestamps: slot * kRing * 2 on)
     struct Stamp {
@@ -396,7 +399,7 @@ void refresh(Fx& s, const GamePassList* l) {
         const bool output = t.e.point == MKWVK_FX_OUTPUT;
         if (!output && !t.why) {   // (one pass over the picture)
             fx_list::TakenStep& one = t.steps.emplace_back();
-            one.out = fx_plan::screen_step(), one.push_bytes = t.e.push_bytes, one.words = std::move(t.words);
+            one.out = fx_plan::screen_step(t.depth.depth), one.push_bytes = t.e.push_bytes, one.words = std::move(t.words);
             std::memcpy(one.params, t.e.params, sizeof one.params);
         }
         const auto it = std::find_if(s.fx.begin(), s.fx.end(), [&](const Effect& x) { return x.e.id == t.e.id; });
@@ -411,12 +414,12 @@ void refresh(Fx& s, const GamePassList* l) {
             continue;
         }
         Effect ef;
-        ef.e = t.e, ef.when = t.when, ef.split = t.split;
+        ef.e = t.e, ef.when = t.when, ef.split = t.split, ef.depth = t.depth;
         for (int k = 0; k < MKWVK_FX_MAX && ef.slot < 0; k++)
             if (!s.slots[k]) s.slots[k] = true, ef.slot = k;
         if (t.why) {
             ef.failed = true, ef.why = t.why;
-        } else if (const char* const why = output ? nullptr : fx_plan::point_why(ef.e.point, t.depth.depth)) {
+        } else if (const char* const why = output ? nullptr : fx_plan::point_why(ef.e.point)) {
             ef.unsupported = true, ef.why = why;
             logf("d3d12: screen effects: %s's effect %016llx is not drawn: %s", ef.e.mod, (unsigned long long)ef.e.id, ef.why.c_str());
         } else if (!make_shared(s)) {
@@ -501,9 +504,16 @@ struct Sampled {
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     Size size;
 };
+constexpr D3D12_RESOURCE_STATES kSampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;   // (depth_srv's)
 struct Bound {
     Sampled from;
     UINT sampler = 0;
+    Target* depth = nullptr;   // (in from's place: the scene's, in kSampled already)
+};
+/// The scene's depth for the effects that sample it, and their depthModel
+struct Deep {
+    Target* depth = nullptr;
+    float model[4]{};
 };
 
 /// One full-screen triangle: p over columns x0 to x1 of the target set, its inputs by register
@@ -523,7 +533,7 @@ void draw(Fx& s, ID3D12GraphicsCommandList* l, ID3D12PipelineState* pipe, const 
         D3D12_SHADER_RESOURCE_VIEW_DESC d{};
         d.Format = in[i].from.format, d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, d.Texture2D.MipLevels = 1;
-        view_srv(in[i].from.res, &d, at);
+        if (!in[i].depth || !depth_srv(in[i].depth, at)) view_srv(in[i].from.res, &d, at);
         D3D12_GPU_DESCRIPTOR_HANDLE h = samplers;
         h.ptr += (UINT64)in[i].sampler * s.sampler_step;
         l->SetGraphicsRootDescriptorTable(kSamplersParam + i, h);
@@ -559,7 +569,8 @@ void time_end(Fx& s, Effect& ef, ID3D12GraphicsCommandList* l, int timed) {
 
 /// The screen effects of run over a picture of the gameplay upscale's: null, or why none was drawn. scene: its input, the square root of
 /// the colour, which the game's pass stores as RGB9E5 bits; it is left as R11G11B10F, as texture_srv then reads it. Else its output
-const char* screen(Fx& s, Fx::Turns& by, const std::vector<Effect*>& run, const nvn_tex& pic, const nvn_view* view, bool scene) {
+const char* screen(Fx& s, Fx::Turns& by, const std::vector<Effect*>& run, const nvn_tex& pic, const nvn_view* view, bool scene,
+                   const Deep& deep) {
     static const bool limited = env_int("RX_D3D12_HARD_LIMIT_MB", 0) > 0;
     const uint32_t w = std::max(1u, (uint32_t)pic.d.width), h = std::max(1u, (uint32_t)pic.d.height);
     nvn_tex held = pic;
@@ -597,6 +608,7 @@ const char* screen(Fx& s, Fx::Turns& by, const std::vector<Effect*>& run, const 
     ID3D12GraphicsCommandList* l = nullptr;
     if (scene) {
         if (!(l = cmd())) return "no command list";
+        if (deep.depth) target_level_state(deep.depth, 0, 1, kSampled);
         to(by.im[0], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, b), send(l, b);
         const bool loaded = builtin_dispatch(
             load,
@@ -629,7 +641,14 @@ const char* screen(Fx& s, Fx::Turns& by, const std::vector<Effect*>& run, const 
         l->OMSetRenderTargets(1, &made.rtv, FALSE, nullptr);
         Bound in[GAME_OUT_INPUTS];
         for (Bound& x : in) x = {{given.res, given.format, size}, sampler_at(false, false)};
-        draw(s, l, pipeline(s, step.pass, kPicture), in, step.params, size, 0, w);
+        uint8_t params[MKWVK_FX_PARAM_BYTES];
+        std::memcpy(params, step.params, sizeof params);
+        if (ef->depth.depth) {
+            Bound& x = in[fx_plan::register_of(step.pass.declared, 1)];
+            x.sampler = sampler_at(true, false), x.depth = deep.depth;
+            if (ef->depth.fill >= 0) std::memcpy(params + ef->depth.fill, deep.model, sizeof deep.model);
+        }
+        draw(s, l, pipeline(s, step.pass, kPicture), in, params, size, 0, w);
         time_end(s, *ef, l, timed);
         ef->ran = s.present;
         at ^= 1;
@@ -657,7 +676,9 @@ const char* screen(Fx& s, Fx::Turns& by, const std::vector<Effect*>& run, const 
 
 }  // namespace
 
-void effects_scene(const nvn_tex& in, const nvn_view* view) {
+std::atomic<bool> effects_depth_on{false};
+
+void effects_scene(const nvn_tex& in, const nvn_view* view, const WorldScene& scene) {
     if (!scene_on.load(std::memory_order_relaxed)) return;
     Fx& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
@@ -665,12 +686,23 @@ void effects_scene(const nvn_tex& in, const nvn_view* view) {
     for (Effect& ef : s.fx)
         if (ef.e.point == MKWVK_FX_BEFORE_UPSCALE && runs(s, ef)) run.push_back(&ef);
     if (!s.made || run.empty()) return;
-    // (they are in the picture itself: nothing wrote it since, so they are not drawn over themselves)
+    // (they are in the picture itself: nothing wrote it since, so they are not drawn over themselves.)
     if (s.scene.into == in.gpu && s.scene_in && target_live(in.gpu, s.scene_in) && s.scene_in->writes == s.scene_writes) {
         for (Effect* ef : run) ef->ran = s.present;
         return void(s.scene.at = s.present);
     }
-    const char* const why = screen(s, s.scene, run, in, view, true);
+    Deep deep;
+    if (std::any_of(run.begin(), run.end(), [](const Effect* ef) { return ef->depth.depth; })) {
+        const char* none = nullptr;
+        if (!scene.depth) none = "no scene depth this frame (not the gameplay scene, or its camera was not found)";
+        else if (!fx_depth::model(scene.projection, scene.width, scene.height, scene.depth->d.width, scene.depth->d.height, deep.model))
+            none = "the scene's projection is not a perspective one";
+        else deep.depth = scene.depth;
+        if (none)
+            std::erase_if(run, [&](Effect* ef) { return ef->depth.depth && (note_drawable(*ef, none), true); });
+        if (run.empty()) return;
+    }
+    const char* const why = screen(s, s.scene, run, in, view, true, deep);
     for (Effect* ef : run) note_drawable(*ef, why);
 }
 
@@ -684,7 +716,7 @@ void effects_screen(const nvn_tex& out, const nvn_view* view, bool kept) {
         for (Effect& ef : s.fx)
             if (ef.e.point == point && runs(s, ef)) run.push_back(&ef);
     if (run.empty()) return;
-    const char* const why = screen(s, s.screen, run, out, view, false);
+    const char* const why = screen(s, s.screen, run, out, view, false, Deep{});
     for (Effect* ef : run) note_drawable(*ef, why);
 }
 
@@ -706,9 +738,10 @@ void effects_present(bool world) {
         free_dead(s);
         if (gen != s.gen) s.gen = gen, refresh(s, l);
         const uint64_t done = dev.fence ? dev.fence->GetCompletedValue() : 0;
-        bool screen_runs = false, scene_runs = false;
+        bool screen_runs = false, scene_runs = false, depth_runs = false;
         for (Effect& ef : s.fx) {
             read_times(s, ef, done);
+            depth_runs |= ef.depth.depth && s.made && runs(s, ef);
             if (!ef.output() && s.made && runs(s, ef)) (ef.e.point == MKWVK_FX_BEFORE_UPSCALE ? scene_runs : screen_runs) = true;
             if (!runs(s, ef))   // (its images' memory given back while it is off)
                 for (Step& t : ef.steps) drop(s, t.image);
@@ -719,7 +752,7 @@ void effects_present(bool world) {
             ef.told_state = state, ef.told_us = us, ef.told_at = s.present;
             reports.push_back({ef.e.id, state, us, why ? why : "", why != nullptr});
         }
-        screen_on = screen_runs, scene_on = scene_runs;
+        screen_on = screen_runs, scene_on = scene_runs, effects_depth_on = depth_runs;
         // (their images' memory given back when none runs, and in the menus, where the game has no gameplay upscale)
         for (const auto& [by, run] : {std::pair{&s.screen, screen_runs}, std::pair{&s.scene, scene_runs}})
             if (!run || s.present - by->at > kAgain)

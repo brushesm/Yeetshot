@@ -160,7 +160,9 @@ after = re.findall(r"world_draw\(out\.t, out_view, scene, (true|false)\)[;,]\s*s
 need(after == ["true", "false", "false"], "the layer is not drawn before the sharpening on each way out of the gameplay upscale: %s" % after)
 need(stub.count("sharpen_upscale(") == len(after), "a way out of the gameplay upscale does not draw the layer")
 need(0 < stub.find("temporal_world_scene(in.t, out.t)") < stub.find("temporal_upscale(s.prog"), "the scene is asked for after XeSS or FSR took it")
-need(len(re.findall(r"if \(\(temporal_on \|\| world_on[^\n]*\n\s*temporal_note_scene\(", draw)) == 2, "a scene's draws are not noted for the layer alone")
+need(len(re.findall(r"if \(scene_wanted\(\)[^\n]*\n\s*temporal_note_scene\(", draw)) == 2 and draw.count("temporal_note_scene(") == 2,
+     "a draw or a mesh draw does not note the scene")
+need("return temporal_on || world_on.load(" in block(draw, "static bool scene_wanted() {"), "a scene's draws are not noted for the layer alone")
 need(present.find("effects_present(world_drawn);") < present.find("world_present();"), "the list is not asked for at a present")
 need('env_int("RX_VK_WORLD", 1) == 0' in world and "kill_switch()) return;" in block(world, "void world_present() {"), "RX_VK_WORLD=0 does not turn it off")
 need("memory_room(" in block(world, "bool upload(Layer& s, Tex& t"), "a texture is made without asking for its memory")

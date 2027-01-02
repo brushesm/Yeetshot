@@ -5430,13 +5430,18 @@ static void exposure_look(const State& s, const Program& p) {
         }
 }
 
+/// Whether something wants the scene's camera and depth: XeSS, FSR, the mods' world layer, or a mod's screen effect with the depth
+static bool scene_wanted() {
+    return temporal_on || world_on.load(std::memory_order_relaxed) || effects_depth_on.load(std::memory_order_relaxed);
+}
+
 static bool draw_one(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a) {
     if (!s.has_prog || a.count <= 0 || a.instances <= 0) return left(st_other, "no program, or nothing to draw");
     if (!setup()) return left(st_other, "the draws' setup failed");
     DrawTargets tg;
     if (!draw_targets(color, depth, &tg)) return left(st_other, "no target");
-    // (the scene's camera and depth for XeSS, FSR and the mods' world layer, d3d_temporal.cpp: the vertex stage's uniform buffer 0, NVN's binding 0)
-    if ((temporal_on || world_on.load(std::memory_order_relaxed)) && tg.nrt && tg.ct[0] && tg.ds)
+    // (the scene's camera and depth, d3d_temporal.cpp: the vertex stage's uniform buffer 0, NVN's binding 0)
+    if (scene_wanted() && tg.nrt && tg.ct[0] && tg.ds)
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
     // (what it draws, and whether into colour or the depth alone: a depth with no colour comes out white, d3d_draw_depths.h)
     static const bool depths_held = env_int("RX_D3D12_DRAW_DEPTH_HOLD", 1) != 0;
@@ -6237,8 +6242,8 @@ bool upscale_stub(const State& s) {
     const nvn_view* const in_view = in.has_view ? &in.v : nullptr;
     const nvn_view* const out_view = out.has_view ? &out.v : nullptr;
     // (what the mods draw in the world goes on the picture, whichever draws it: taken before XeSS or FSR takes the scene)
-    const WorldScene scene = gameplay && world_on ? temporal_world_scene(in.t, out.t) : WorldScene{};
-    if (gameplay) effects_scene(in.t, in_view);   // (the mods' screen effects at beforeUpscale, whichever upscaler reads it then)
+    const WorldScene scene = gameplay && (world_on || effects_depth_on) ? temporal_world_scene(in.t, out.t) : WorldScene{};
+    if (gameplay) effects_scene(in.t, in_view, scene);   // (the mods' screen effects at beforeUpscale, whichever upscaler reads it then)
     if (gameplay && temporal_on && temporal_upscale(s.prog.serial, in.t, in_view, out.t, out_view)) {
         world_draw(out.t, out_view, scene, true);
         sharpen_upscale(out.t, out_view);
@@ -8821,7 +8826,7 @@ static bool mesh_one(const State& s, const Attachment color[8], const Attachment
     if (!setup()) return left(st_other, "the draws' setup failed");
     DrawTargets tg;
     if (!draw_targets(color, depth, &tg)) return left(st_other, "no target");
-    if ((temporal_on || world_on.load(std::memory_order_relaxed)) && tg.nrt && tg.ct[0] && tg.ds)   // (as draw_one's)
+    if (scene_wanted() && tg.nrt && tg.ct[0] && tg.ds)   // (as draw_one's)
         temporal_note_scene(tg.ct[0], tg.rtv[0], tg.width, tg.height, tg.ds, tg.ds_level, s.ubo[0][0].addr, s.ubo[0][0].size);
     const Program* p = program_for(s, false, tg.types);
     if (!p || p->stages.empty()) return left(st_no_program, "its program does not translate");

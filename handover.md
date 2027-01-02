@@ -82,6 +82,10 @@ from the game.
 
 ## Log
 ### 2027-01-02
+- **Mods' screen effects get the scene's depth on Direct3D 12 (`gfx.effect`'s `inputs: ["depth"]`: fog, a depth of field); before, such an effect was refused.** Branch `krzysztof/effects-scene-depth`, over `#87` (whose
+  scene it takes) and `#88`. The scene's own target is sampled, so it takes no memory. A frame with no scene leaves that effect alone out. [docs](docs/d3d12.md).
+  - Tested: `test_renderer.cpp` on a software device (a wall 5 m off is found at 5 m and not at 7, with FSR 1 and with FSR 3.1; no scene), `test_d3d12_effects.py`. **Not run in the game, on a real GPU or on a console.**
+  - **Next:** the bands every 10 m of `docs/modding/gfx.md`'s list, in the game.
 - **The Sharpness row sharpened a picture again at each later pass of the game's upscale network (branch `krzysztof/sharpen-once`).** With XeSS or FSR 3.1 the picture is drawn once a frame,
     and a later pass into it left it as it was, but for the sharpening over it. On Vulkan each pass draws the picture anew. Found by reading the code; how often the game makes
     such a pass is not known here. Now `temporal_kept` (`d3d_temporal.cpp`) says so and the row leaves that picture. `tests/test_d3d12_sharpen_once.py` fails without it.
@@ -224,7 +228,7 @@ from the game.
   - `beforeUpscale`'s go into the upscale's input, which every upscaler then reads; the game's RGB9E5 bits there become R11G11B10F floats. They stay in it until the game writes it again. Vulkan refuses this point at the lower Render resolutions.
   - The others: after the Sharpness row, before the HUD and frame generation. Two images of the picture's size however many effects (7 MB at 1280x720), asked for first and let go when none runs. Nothing changes without such a mod.
   - Tested: `test_d3d12_effects.py`, and `test_renderer.cpp` on a software device (two effects and their order, a param, the switch, on each side of the upscale, its input stored as the game does; with FSR 1 and FSR 3.1). **Not run in the game, on a real GPU or on a console.**
-  - **Next:** the example mod `sepia-photo` on a console. Open: the scene's depth for `beforeUpscale`, `gfx.programs.afterDraw`.
+  - **Next:** the example mod `sepia-photo` on a console. Open: `gfx.programs.afterDraw`.
 - **Nightly run 208 (`53201255931`) built and packed, then GitHub answered 500 while the nightly's files were exchanged: the release had none.** Its last job run again. The step tries five times now, and moves the tag
   `xbox-nightly` only after the files are up (`release.yml`): the night's run takes that tag for a nightly that is out.
 - **Pauses of 90 to 190 ms near the memory limit: the likely cause taken out, not measured on a console.** In the Series S log of 4.4.0.197 the pools' openings and the collections, which allocate, have one in nearly every

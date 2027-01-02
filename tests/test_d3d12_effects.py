@@ -85,9 +85,10 @@ int main() {
     assert(state_of(false, false, true, true, 99, 100) == MKWVK_FX_UNSUPPORTED);
     // a screen effect: drawn before the upscale or after it, one pass over the picture; two images of its size on each side, however many
     // effects there are
-    for (const int point : {MKWVK_FX_BEFORE_UPSCALE, MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD}) assert(!point_why(point, false));
-    assert(point_why(MKWVK_FX_AFTER_DRAW, false) && point_why(MKWVK_FX_OUTPUT, false) && point_why(MKWVK_FX_BEFORE_UPSCALE, true));
-    const GameOutStep one = screen_step();
+    for (const int point : {MKWVK_FX_BEFORE_UPSCALE, MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD}) assert(!point_why(point));
+    assert(point_why(MKWVK_FX_AFTER_DRAW) && point_why(MKWVK_FX_OUTPUT));
+    assert(screen_step(false).ninputs == 1 && screen_step(true).ninputs == 2);   // (the depth's binding for who asked alone)
+    const GameOutStep one = screen_step(false);
     assert(one.ninputs == 1 && source_of(one.inputs[0], 0) == -1 && !one.nfills && !images_bytes({one}, 1280, 720));
     assert(screen_bytes(1280, 720) == 2 * 1280 * 720 * 4 && screen_bytes(2560, 1440) < images_most(true) && screen_bytes(3840, 2160) > images_most(true));
 
@@ -196,9 +197,9 @@ screen = block(effects, "void effects_screen(const nvn_tex& out, const nvn_view*
 need(screen.find("screen_on.load(") < screen.find("lock_guard"), "a frame with no screen effect takes the effects' lock")
 need("for (const int point : {MKWVK_FX_AFTER_UPSCALE, MKWVK_FX_BEFORE_HUD})" in screen, "beforeHud's effects do not come after afterUpscale's")
 # those before it: in the input of whichever upscaler runs, so before the first of them reads it, and never over themselves
-first = draw.find("if (gameplay) effects_scene(in.t, in_view);")
+first = draw.find("if (gameplay) effects_scene(in.t, in_view, scene);")
 need(0 < first < min(draw.find(x) for x in ("temporal_upscale(", "easu_upscale(", "stub_program(")), "an upscaler reads the scene before its effects are in it")
-scene = block(effects, "void effects_scene(const nvn_tex& in, const nvn_view* view) {")
+scene = block(effects, "void effects_scene(const nvn_tex& in, const nvn_view* view, const WorldScene& scene) {")
 need(scene.find("scene_on.load(") < scene.find("lock_guard") < scene.find("s.scene_in->writes == s.scene_writes") < scene.find("screen(s, s.scene,"),
      "the effects before the upscale are drawn over a picture that has them, or take the lock with none on")
 # (kept finite, as Vulkan's: what a mod's shader divides by 0 does not stay in the game's picture)
