@@ -80,6 +80,8 @@ int actor_motion_draw(ID3D12Resource* motion, Target* depth, uint32_t w, uint32_
 /// from in (the network's input, the scene as it samples it) into out (its picture). false: not this time (the reason is
 /// logged), the stand-in draws it
 bool temporal_upscale(uint64_t program, const nvn_tex& in, const nvn_view* in_view, const nvn_tex& out, const nvn_view* out_view);
+/// (replay_mu, after it) Whether that pass left the picture as an earlier one of the frame drew it: what goes over it is on it already
+bool temporal_kept();
 
 /// The scene of the frame being upscaled, as the mods' world layer draws with it (d3d_world.cpp): its camera, and the depth its draws
 /// left. depth null: this frame had none
