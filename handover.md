@@ -321,6 +321,14 @@ from the game.
   - `insert_locked`, `LinkMultiWaitHolder`, and `MoveAllMultiWaitHolder`: check `calloc`/`realloc` return values and call `hos_fatal(NULL, "os: out of memory ...")` without waiting under `table_lock`/`mw_lock` (preserving the `test_host_alloc_wait.py:104-105` deadlock-avoidance invariant).
   - `UnlinkMultiWaitHolder`: read `h->mw` after `AcquireSRWLockExclusive(&mw_lock)`.
   - Tests: `test_host_alloc_wait.py` (extended), `test_multiwait_wake.py` (added `hos_fatal` stub), `test_obj_table_bounded.py`, `test_obj_cache_size.py`, `test_obj_guest_id.py`, `test_doc_links.py` all passed; MinGW `-fsyntax-only` clean on `host/nn_os_sync.c`; 4 in-memory break-on-purpose checks caught.
+- **The menu's language on Direct3D 12 (branch `krzysztof/menu-language`): the menu and the mods' texts follow the game's language on the Xbox, where they were in English.**
+  - The Game language and Menu language rows have their choices too. `gpu/vk/vk_lang.cpp` is built into this renderer; `d3d_lang.cpp` fills the status and the lists.
+  - Tested: `test_d3d12_language.py`, and the language's changes in `xbox/app/test/test_renderer.cpp`.
+  - A menu in Chinese, Japanese or Korean only where its letters can be drawn: by Windows' font, else by the game's own for Chinese and Korean. Otherwise it
+    stays in English, and the log has `no font with the letters of ... can be read here`. So no menu is unreadable, whatever an Xbox app may read.
+  - Memory: a game font is taken once a language, up to 24 MB, kept three times by the game side, and only with room for it. Windows' own, where they can be read,
+    are read by the game side as before (all four, about 70 MB): now also when the page with the Language rows is opened, whose names have those letters.
+  - **Not tested:** in the game or on a console: which of the two fonts is there, and the game's fonts' letters (the check's fonts are made up).
 - **Characters have their own motion for the upscalers in the Direct3D 12 renderer** (branch `krzysztof/character-motion`, **not run in the game**, on Windows, on a real GPU or on a console).
   - AMD FSR 3.1, XeSS and both frame generations had the camera's motion alone, so what moves by itself left a trail. The scene's skinned draws are now
     kept with their poses and drawn again into the motion image (`d3d_actor_motion.h`, `d3d_actor_motion_gpu.inc`, [the page](docs/d3d12.md#9-upscaling)), by the Vulkan back end's rules. `RX_D3D12_NO_ACTOR_MOTION=1`: as before.
