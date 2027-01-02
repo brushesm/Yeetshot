@@ -6238,6 +6238,7 @@ bool upscale_stub(const State& s) {
     const nvn_view* const out_view = out.has_view ? &out.v : nullptr;
     // (what the mods draw in the world goes on the picture, whichever draws it: taken before XeSS or FSR takes the scene)
     const WorldScene scene = gameplay && world_on ? temporal_world_scene(in.t, out.t) : WorldScene{};
+    if (gameplay) effects_scene(in.t, in_view);   // (the mods' screen effects at beforeUpscale, whichever upscaler reads it then)
     if (gameplay && temporal_on && temporal_upscale(s.prog.serial, in.t, in_view, out.t, out_view)) {
         world_draw(out.t, out_view, scene, true);
         sharpen_upscale(out.t, out_view);
