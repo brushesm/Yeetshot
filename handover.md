@@ -336,6 +336,13 @@ from the game.
   - Tests: `test_d3d12_actor_motion.py` and `test_d3d12_actor_motion_shaders.py` (new), and in `xbox/app/test/test_renderer.cpp` a skinned quad of each
     vertex format, and one hidden behind the scene, whose motion is looked at in the picture (software renderer, geometry in place and copied).
   - To look at in the game: Link running and a horse with AMD FSR 3.1, with the switch and without; the log's `actor motion` lines; what it costs in a town.
+- **HDR10 out on Direct3D 12: the HDR row's Expanded. Off at the start; not run in the game, on a real GPU or on a TV.**
+  The Vulkan back end's pass over the finished picture, into a 10-bit swapchain (`gpu/d3d12/d3d_hdr.cpp`); made frames too, and the menu at the
+  paper white. The app asks the TV for its HDR10 mode (`xbox/app/platform.cpp`, `hdr_mode.h`), through its `dcomp.dll`, so no game has to be built
+  again. It keeps one image while on (8 MB at 1920x1080), two with a mod's output effect on, none while off. Checked: `tests/test_d3d12_hdr.py`, and the renderer test's pictures in
+  HDR10 (`test_renderer.cpp`: a stand-in TV and swapchain). For a console: does the log list HDR10 modes (`HDR: the TV is at ...`)? If it says 0
+  on an HDR TV, the package may need the `hevcPlayback` capability, which also changes the app's memory, so it is left out until somebody knows.
+  Also `gpu/d3d12/build.py` now builds the overlays' painter again when its `.inc` changes: it did not.
 - **Four checks that failed on GitHub now and then, whatever the change, are steady (branch `krzysztof/steady-checks`).**
   - The six `test_cloth_*`: on a processor with AVX10, clang 18's warning about `-march=native` itself is left out (`tests/compiler_command.py` `native`).
   - `gen-shaders` `only_a_glslang_of_the_pinned_version_is_taken`: "Text file busy", while another test's program was being started. Its stand-in is waited for.
